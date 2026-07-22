@@ -3,12 +3,14 @@ import path from "path";
 import fs from "fs";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
+import { createClient } from "@supabase/supabase-js";
+import "dotenv/config";
 
 // Initialize Gemini client lazy-style to prevent crashes if key is missing on startup
 let aiClient: GoogleGenAI | null = null;
 function getGeminiClient() {
   if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       console.warn("WARNING: GEMINI_API_KEY is not defined. AI terminal features will fallback to automated mock answers.");
       return null;
@@ -23,6 +25,45 @@ function getGeminiClient() {
     });
   }
   return aiClient;
+}
+
+async function saveChatToSupabase(message: string, reply: string, history: any[] = [], userId = "guest") {
+  const supabaseUrl = process.env.SUPABASE_URL?.trim();
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim();
+
+  if (!supabaseUrl || !supabaseKey) {
+    return;
+  }
+
+  try {
+    const supabase = createClient(supabaseUrl, supabaseKey, {
+      auth: { persistSession: false },
+    });
+
+    const rows = [
+      { user_id: userId, role: "user", content: message },
+      { user_id: userId, role: "assistant", content: reply },
+    ];
+
+    if (Array.isArray(history)) {
+      history.slice(-4).forEach((entry: any) => {
+        if (entry?.text || entry?.content) {
+          rows.push({
+            user_id: userId,
+            role: entry.role === "user" ? "user" : "assistant",
+            content: entry.text || entry.content || "",
+          });
+        }
+      });
+    }
+
+    const { error } = await supabase.from("chat_messages").insert(rows);
+    if (error) {
+      console.warn("Supabase chat persistence skipped:", error.message);
+    }
+  } catch (error: any) {
+    console.warn("Supabase chat persistence failed:", error?.message || error);
+  }
 }
 
 const PORT = 3000;
@@ -226,6 +267,7 @@ Received query: "${message}".
 To enable full high-intelligence answers about network topology, cloud infrastructure, design decisions, and custom hacking setups, inject the GEMINI_API_KEY in the AI Studio secrets panel!
 Quick stats: 4+ Years Learning | 25+ Completed Projects | Cisco & Mikrotik Specialist.`;
       }
+      await saveChatToSupabase(message, reply, history || []);
       return res.json({ text: reply });
     }
 
@@ -258,6 +300,7 @@ Quick stats: 4+ Years Learning | 25+ Completed Projects | Cisco & Mikrotik Speci
         }
       });
 
+      await saveChatToSupabase(message, response.text, history || []);
       res.json({ text: response.text });
     } catch (err: any) {
       console.error("Gemini API Error in /api/chat:", err);

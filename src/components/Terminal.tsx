@@ -195,7 +195,11 @@ export default function Terminal({ onToggleMatrix, lang }: TerminalProps) {
         text: h.text
       })).slice(-6); // Retain last 6 dialogue turns for optimal system memory
 
-      const response = await fetch("/api/chat", {
+      const configuredApiUrl = (import.meta as ImportMeta & { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL?.trim();
+      const host = typeof window !== "undefined" ? window.location.hostname : "";
+      const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0";
+      const apiUrl = configuredApiUrl && !isLocalHost ? configuredApiUrl : "/api/chat";
+      const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: queryText, history: historyPayload }),
